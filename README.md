@@ -1,22 +1,30 @@
 # DuoLife (双生生活)
 
-**DuoLife** 是一款专为 macOS 设计的原生轻量级「工作 (Work) / 生活 (Life)」双模式日程与任务管理应用。深度集成系统级 EventKit（日历与提醒事项），提供丝滑的月历大沙盘、单日日程规划与未排期待办池。
+## 使用 Homebrew 安装
 
-## Homebrew 安装
-
-适用于 Apple Silicon 和 macOS 14 及以上。安装和更新命令如下。
+支持 Apple Silicon 和 macOS 14 及以上版本。
 
 ```bash
 brew tap xcaiii/tap
-# 若 Homebrew 要求信任，请先审阅 Cask，再仅授权此应用
-# brew trust --cask xcaiii/tap/duolife
 brew install --cask xcaiii/tap/duolife
-# 以后更新
+```
+
+如果 Homebrew 提示需要信任，请先查看 [Cask 文件](https://github.com/xcaiii/homebrew-tap/blob/main/Casks/duolife.rb)，确认后执行 `brew trust --cask xcaiii/tap/duolife`，再重试安装。
+
+安装包使用临时签名，未经 Apple 公证。首次打开可能被系统拦截，请先核对来源和校验值。
+
+## 更新已安装的版本
+
+通过 Homebrew 安装后，退出 DuoLife，再执行以下命令。
+
+```bash
 brew update
 brew upgrade --cask xcaiii/tap/duolife
 ```
 
-安装包使用临时签名，未经 Apple 公证。首次打开可能被系统拦截。请先核对来源和校验值。
+Homebrew 安装的是 Tap 指定的 [正式发布版本](https://github.com/xcaiii/DuoLife/releases/latest)。仅推送源码不会触发更新。
+
+**DuoLife** 是一款专为 macOS 设计的原生轻量级「工作 (Work) / 生活 (Life)」双模式日程与任务管理应用。深度集成系统级 EventKit（日历与提醒事项），提供丝滑的月历大沙盘、单日日程规划与未排期待办池。
 
 ## 数据与隐私
 

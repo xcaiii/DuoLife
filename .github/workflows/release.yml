@@ -1,0 +1,96 @@
+name: 发布 DuoLife
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: duolife-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: 校验版本与发布分支
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: 运行测试并构建签名安装包
+        run: |
+          swift --version
+          swift run TestRunner
+          bash scripts/release.sh
+
+      - name: 检出 Homebrew Tap
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: xcaiii/homebrew-tap
+          ref: main
+          path: tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+
+      - name: 校验 Cask 和写入权限
+        run: |
+          ruby -c build/release.*/Casks/duolife.rb
+          current=$(awk -F'"' '/^  version / {print $2}' tap/Casks/duolife.rb)
+          ruby -rrubygems -e 'abort "禁止版本回退" if Gem::Version.new(ARGV[0]) < Gem::Version.new(ARGV[1])' "$VERSION" "$current"
+          git -C tap push --dry-run origin HEAD:main
+
+      - name: 发布并校验线上安装包
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          asset="DuoLife-$VERSION-arm64.zip"
+          if ! gh release view "$tag" >/dev/null; then
+            cat > notes.md <<'NOTES'
+          ## Homebrew 安装
+          ```bash
+          brew tap xcaiii/tap
+          brew install --cask xcaiii/tap/duolife
+          ```
+          更新请运行 `brew update && brew upgrade --cask xcaiii/tap/duolife`。
+          适用于 Apple Silicon、macOS 14 及以上。应用使用临时签名，未经 Apple 公证。
+          NOTES
+            gh release create "$tag" build/release.*/"$asset" --verify-tag --title "DuoLife $VERSION" --notes-file notes.md --generate-notes
+          fi
+          # 重试时以已发布的文件为准，避免重新签名导致校验值变化。
+          gh release download "$tag" --pattern "$asset" --dir downloaded
+          ditto -x -k "downloaded/$asset" downloaded
+          app=downloaded/DuoLife.app
+          codesign --verify --deep --strict "$app"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/DuoLife"
+          [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$VERSION" ]]
+          sha=$(shasum -a 256 "downloaded/$asset" | awk '{print $1}')
+          sed -E "s/sha256 \"[0-9a-f]{64}\"/sha256 \"$sha\"/" build/release.*/Casks/duolife.rb > tap/Casks/duolife.rb
+          grep -F "sha256 \"$sha\"" tap/Casks/duolife.rb
+          ruby -c tap/Casks/duolife.rb
+
+      - name: 仅提交 DuoLife Cask
+        if: github.event_name == 'push'
+        working-directory: tap
+        run: |
+          git diff --check
+          if ! git diff --quiet -- Casks/duolife.rb; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "chore: 更新 DuoLife 至 $VERSION" -- Casks/duolife.rb
+            git push origin HEAD:main
+          fi

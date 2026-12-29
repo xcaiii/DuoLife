@@ -16,7 +16,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -34,11 +34,11 @@ jobs:
       - name: 运行测试并构建签名安装包
         run: |
           swift --version
-          swift run TestRunner
+          # 中文日期用例依赖 macOS 原生 NSDataDetector 的首选语言。 defaults write NSGlobalDomain AppleLanguages -array zh-Hans en defaults write NSGlobalDomain AppleLocale -string zh_CN swift run TestRunner -AppleLanguages "(zh-Hans,en)" -AppleLocale zh_CN
           bash scripts/release.sh
 
       - name: 检出 Homebrew Tap
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: xcaiii/homebrew-tap
           ref: main

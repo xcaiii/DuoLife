@@ -8,6 +8,8 @@
 
 ```bash
 brew tap xcaiii/tap
+# 若 Homebrew 要求信任，请先审阅 Cask，再仅授权此应用
+# brew trust --cask xcaiii/tap/duolife
 brew install --cask xcaiii/tap/duolife
 # 以后更新
 brew update

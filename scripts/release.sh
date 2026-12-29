@@ -35,7 +35,7 @@ cask "duolife" do
   homepage "https://github.com/xcaiii/DuoLife"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "DuoLife.app"
 end

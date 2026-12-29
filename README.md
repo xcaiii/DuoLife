@@ -84,6 +84,19 @@ swift build --sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 ./scripts/release.sh
 ```
 
+### 维护者发布流程
+
+在公开仓库的 `main` 分支更新 `Resources/Info.plist` 中的 `CFBundleShortVersionString`（三段数字）并递增 `CFBundleVersion`。提交并推送通过测试的代码后，在该提交上执行以下命令。
+
+```bash
+version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+git tag "v$version" && git push origin "refs/tags/v$version"
+```
+
+[发布工作流](https://github.com/xcaiii/DuoLife/actions/workflows/release.yml) 会运行测试、构建 Apple Silicon 安装包、创建 GitHub Release，下载核验后自动更新 Homebrew Tap 的版本与 SHA-256。普通分支推送不会发布。手动运行仅测试构建和 Tap 访问，不会写入 Release 或 Tap。
+
+若发布成功但 Tap 更新失败，修复原因后重新运行原标签的工作流。它会复用已发布的 ZIP。请勿移动已发布的标签。
+
 ---
 
 ## 📝 最近更新日志

@@ -4,7 +4,7 @@
 
 ## Homebrew 安装
 
-适用于 Apple Silicon 和 macOS 14 及以上。待 v1.1.0 发布且 Tap 更新后可执行以下命令。
+适用于 Apple Silicon 和 macOS 14 及以上。安装和更新命令如下。
 
 ```bash
 brew tap xcaiii/tap

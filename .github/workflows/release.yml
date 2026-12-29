@@ -79,7 +79,7 @@ jobs:
           ditto -x -k "downloaded/$asset" downloaded
           app=downloaded/DuoLife.app
           codesign --verify --deep --strict "$app"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/DuoLife"
+          lipo "$app/Contents/MacOS/DuoLife" -verify_arch arm64
           [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$VERSION" ]]
           sha=$(shasum -a 256 "downloaded/$asset" | awk '{print $1}')
           sed -E "s/sha256 \"[0-9a-f]{64}\"/sha256 \"$sha\"/" build/release.*/Casks/duolife.rb > tap/Casks/duolife.rb

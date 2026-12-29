@@ -15,7 +15,7 @@ cd "$tmp"
 bash scripts/package.sh release
 app=build/DuoLife.app
 codesign --verify --deep --strict "$app"
-lipo -verify_arch arm64 "$app/Contents/MacOS/DuoLife"
+lipo "$app/Contents/MacOS/DuoLife" -verify_arch arm64
 if grep -aq '/Users/' "$app/Contents/MacOS/DuoLife"; then
     echo "二进制含用户目录，请检查"
     exit 1

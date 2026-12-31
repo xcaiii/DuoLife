@@ -27,6 +27,10 @@ public struct GlobalSearchIndex: Sendable {
                 blob.append("\n")
                 blob.append(notes)
             }
+            if let location = item.location, !location.title.isEmpty {
+                blob.append("\n")
+                blob.append(location.title)
+            }
             if !item.listName.isEmpty {
                 blob.append("\n")
                 blob.append(item.listName)

@@ -494,6 +494,13 @@ private struct BoardTaskCard: View {
 
                         Spacer(minLength: 2)
 
+                        if item.isRecurring {
+                            Image(systemName: "repeat")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                                .help(item.recurrence?.summaryText ?? "周期性重复")
+                        }
+
                         if item.priority > 0 && !item.isCompleted {
                             Text(priorityText(item.priority))
                                 .font(.system(size: 9.5, weight: .bold))
@@ -511,9 +518,9 @@ private struct BoardTaskCard: View {
                 }
             }
 
-            // 底部元数据胶囊行：日期 + 清单徽标 + 悬停快捷操作
+            // 底部元数据胶囊行：日期 + 位置 + 清单徽标 + 悬停快捷操作
             let badge = dueBadge
-            let hasFooter = badge != nil || (showListBadge && !item.listName.isEmpty) || isHovered
+            let hasFooter = badge != nil || item.location != nil || (showListBadge && !item.listName.isEmpty) || isHovered
             if hasFooter {
                 HStack(spacing: 5) {
                     if let badge {
@@ -528,6 +535,23 @@ private struct BoardTaskCard: View {
                         .background(badge.color.opacity(0.12))
                         .foregroundColor(badge.color)
                         .clipShape(Capsule())
+                    }
+
+                    if let location = item.location, !location.title.isEmpty {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: location.hasCoordinates ? "mappin.and.ellipse" : "location")
+                                .font(.system(size: 8))
+                            Text(location.displayText)
+                                .font(.system(size: 9.5, design: .rounded))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Theme.emerald.opacity(0.10))
+                        .foregroundColor(Theme.emerald)
+                        .clipShape(Capsule())
+                        .help(location.displayText)
                     }
 
                     if showListBadge && !item.listName.isEmpty {

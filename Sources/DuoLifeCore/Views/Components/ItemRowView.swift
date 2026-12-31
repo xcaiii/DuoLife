@@ -35,6 +35,9 @@ public struct ItemRowView: View {
         if item.cleanNotes != nil {
             return true
         }
+        if item.location != nil {
+            return true
+        }
         if showListBadge && !item.listName.isEmpty {
             return true
         }
@@ -91,7 +94,7 @@ public struct ItemRowView: View {
                         Image(systemName: "repeat")
                             .font(.system(size: 9.5))
                             .foregroundColor(.secondary)
-                            .help("周期性重复")
+                            .help(item.recurrence?.summaryText ?? "周期性重复")
                     }
 
                     if item.type == .reminder && item.priority > 0 && !item.isCompleted {
@@ -116,6 +119,20 @@ public struct ItemRowView: View {
                             Text(timeStr)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
                                 .foregroundColor(.secondary)
+                        }
+
+                        // 显示位置/地理围栏信息
+                        if let location = item.location, !location.title.isEmpty {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: location.hasCoordinates ? "mappin.and.ellipse" : "location")
+                                    .font(.system(size: 8.5))
+                                Text(location.displayText)
+                                    .font(.system(size: 10))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .foregroundColor(.secondary.opacity(0.85))
+                            .help(location.displayText)
                         }
 
                         // 优先显示备注信息

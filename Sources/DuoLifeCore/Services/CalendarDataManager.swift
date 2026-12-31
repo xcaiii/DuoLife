@@ -111,6 +111,8 @@ private struct StoreBackgroundFetcher: @unchecked Sendable {
     static func convertEvent(_ event: EKEvent, styles: [String: CalendarStyle]) -> UnifiedItem {
         let calID = event.calendar.calendarIdentifier
         let style = styles[calID] ?? CalendarStyle.from(cgColor: event.calendar.cgColor)
+        let recurrence = event.recurrenceRules?.first.map { RecurrenceConfig(ekRule: $0) }
+        let location = ItemLocation.from(event: event)
         return UnifiedItem(
             id: event.calendarItemIdentifier,
             eventIdentifier: event.eventIdentifier,
@@ -125,7 +127,9 @@ private struct StoreBackgroundFetcher: @unchecked Sendable {
             listName: event.calendar.title,
             listColor: style.color,
             isLightColor: style.isLight,
-            isRecurring: event.hasRecurrenceRules,
+            isRecurring: event.hasRecurrenceRules || recurrence != nil,
+            recurrence: recurrence,
+            location: location,
             notes: event.notes
         )
     }
@@ -145,6 +149,9 @@ private struct StoreBackgroundFetcher: @unchecked Sendable {
             dueDate = nil
         }
 
+        let recurrence = reminder.recurrenceRules?.first.map { RecurrenceConfig(ekRule: $0) }
+        let location = ItemLocation.from(reminder: reminder)
+
         return UnifiedItem(
             id: reminder.calendarItemIdentifier,
             eventIdentifier: nil,
@@ -159,7 +166,9 @@ private struct StoreBackgroundFetcher: @unchecked Sendable {
             listName: reminder.calendar.title,
             listColor: style.color,
             isLightColor: style.isLight,
-            isRecurring: reminder.hasRecurrenceRules,
+            isRecurring: reminder.hasRecurrenceRules || recurrence != nil,
+            recurrence: recurrence,
+            location: location,
             notes: reminder.notes
         )
     }
@@ -1209,11 +1218,16 @@ public final class CalendarDataManager {
         }
         rebuildProjectedState()
 
+        let shouldReloadNextOccurrence = newStatus && (item.isRecurring || reminder.hasRecurrenceRules)
         suppressSelfTriggeredReload()
         Task { [weak self] in
             guard let self else { return }
             do {
                 try self.eventStore.save(reminder, commit: true)
+                if shouldReloadNextOccurrence {
+                    // 重复提醒完成后系统会异步生成下一次实例，稍后拉取以立即展示下一期
+                    self.scheduleDebouncedReload()
+                }
             } catch {
                 print("Failed to save reminder completion")
                 self.scheduleDebouncedReload()
@@ -1251,6 +1265,7 @@ public final class CalendarDataManager {
 
         if item.type == .reminder, let reminder = resolveEKReminder(id: item.id) {
             reminder.dueDateComponents = nil
+            reminder.recurrenceRules = nil
             if let targetCalendar = targetCalendar {
                 reminder.calendar = targetCalendar
             }
@@ -1258,6 +1273,8 @@ public final class CalendarDataManager {
             var updated = item
             updated.startDate = nil
             updated.isAllDay = true
+            updated.isRecurring = false
+            updated.recurrence = nil
             if let targetCalendar = targetCalendar {
                 let style = calendarStyleCache[targetCalendar.calendarIdentifier] ?? CalendarStyle.from(cgColor: targetCalendar.cgColor)
                 updated.listID = targetCalendar.calendarIdentifier
@@ -1288,6 +1305,9 @@ public final class CalendarDataManager {
             reminder.title = event.title
             reminder.notes = event.notes
             reminder.priority = 0
+            if let loc = ItemLocation.from(event: event) {
+                ItemLocation.apply(loc, to: reminder)
+            }
             let targetList = targetCalendar ?? activeReminderLists.first ?? eventStore.defaultCalendarForNewReminders() ?? allReminderLists.first
             reminder.calendar = targetList
 
@@ -1483,7 +1503,9 @@ public final class CalendarDataManager {
         priority: Int,
         dueDate: Date?,
         isAllDay: Bool,
-        calendarID: String
+        calendarID: String,
+        recurrence: RecurrenceConfig? = nil,
+        location: ItemLocation? = nil
     ) {
         guard let reminder = resolveEKReminder(id: id) else { return }
         let cal = DateUtils.calendar
@@ -1504,6 +1526,10 @@ public final class CalendarDataManager {
         } else {
             reminder.dueDateComponents = nil
         }
+
+        // 无截止日期的提醒事项不支持重复，避免系统拒绝保存
+        RecurrenceConfig.apply(dueDate == nil ? nil : recurrence, to: reminder)
+        ItemLocation.apply(location, to: reminder)
 
         if let targetCal = allReminderLists.first(where: { $0.calendarIdentifier == calendarID }) {
             reminder.calendar = targetCal
@@ -1532,20 +1558,28 @@ public final class CalendarDataManager {
         startDate: Date,
         endDate: Date,
         isAllDay: Bool,
-        calendarID: String
+        calendarID: String,
+        recurrence: RecurrenceConfig? = nil,
+        location: ItemLocation? = nil,
+        span: EventSaveSpan = .thisEvent
     ) {
         guard let event = resolveEKEvent(item: item) else { return }
+        let recurrenceChanged = (item.recurrence != recurrence)
         event.title = title
         event.notes = notes
         event.isAllDay = isAllDay
         event.startDate = startDate
         event.endDate = MonthDaySelection.eventKitEnd(start: startDate, end: endDate, isAllDay: isAllDay)
+        RecurrenceConfig.apply(recurrence, to: event)
+        ItemLocation.apply(location, to: event)
 
         if let targetCal = allCalendars.first(where: { $0.calendarIdentifier == calendarID }) {
             event.calendar = targetCal
         }
 
-        _ = saveEventChange(event, replacing: item)
+        let effectiveSpan: EventSaveSpan = recurrenceChanged ? .futureEvents : span
+        let needsSeriesReload = (effectiveSpan == .futureEvents) || recurrenceChanged || (recurrence != nil)
+        _ = saveEventChange(event, replacing: item, span: effectiveSpan, refreshAllMonths: needsSeriesReload)
     }
 
     func resizeEvent(_ item: UnifiedItem, interval: DateInterval) -> Bool {
@@ -1560,13 +1594,26 @@ public final class CalendarDataManager {
         guard interval.start != event.startDate || end != event.endDate else { return true }
         if interval.start != event.startDate { event.startDate = interval.start }
         if end != event.endDate { event.endDate = end }
-        return saveEventChange(event, replacing: item)
+        return saveEventChange(event, replacing: item, span: .thisEvent, refreshAllMonths: false)
     }
 
-    private func saveEventChange(_ event: EKEvent, replacing item: UnifiedItem) -> Bool {
+    private func saveEventChange(
+        _ event: EKEvent,
+        replacing item: UnifiedItem,
+        span: EventSaveSpan = .thisEvent,
+        refreshAllMonths: Bool = false
+    ) -> Bool {
         suppressSelfTriggeredReload()
         do {
-            try eventStore.save(event, span: .thisEvent, commit: true)
+            try eventStore.save(event, span: span.ekSpan, commit: true)
+            if refreshAllMonths {
+                rawMonthCache.removeAll()
+                monthCacheOrder.removeAll()
+                Task { [weak self] in
+                    await self?.fetchAllData()
+                }
+                return true
+            }
             let updated = StoreBackgroundFetcher.convertEvent(event, styles: calendarStyleCache)
             // 跨月日程可能只缓存了结束月，更新所有与新时段相交的月份。
             let cal = DateUtils.calendar
@@ -1595,7 +1642,9 @@ public final class CalendarDataManager {
         isAllDay: Bool = true,
         priority: Int = 0,
         calendarID: String? = nil,
-        notes: String? = nil
+        notes: String? = nil,
+        recurrence: RecurrenceConfig? = nil,
+        location: ItemLocation? = nil
     ) {
         let cal = DateUtils.calendar
         let reminder = EKReminder(eventStore: eventStore)
@@ -1614,6 +1663,9 @@ public final class CalendarDataManager {
             comp.timeZone = cal.timeZone
             reminder.dueDateComponents = comp
         }
+
+        RecurrenceConfig.apply(dueDate == nil ? nil : recurrence, to: reminder)
+        ItemLocation.apply(location, to: reminder)
 
         if let calID = calendarID, let calendar = allReminderLists.first(where: { $0.calendarIdentifier == calID }) {
             reminder.calendar = calendar
@@ -1644,7 +1696,9 @@ public final class CalendarDataManager {
         endDate: Date,
         isAllDay: Bool = false,
         calendarID: String? = nil,
-        notes: String? = nil
+        notes: String? = nil,
+        recurrence: RecurrenceConfig? = nil,
+        location: ItemLocation? = nil
     ) {
         let event = EKEvent(eventStore: eventStore)
         event.title = title
@@ -1652,6 +1706,8 @@ public final class CalendarDataManager {
         event.isAllDay = isAllDay
         event.endDate = MonthDaySelection.eventKitEnd(start: startDate, end: endDate, isAllDay: isAllDay)
         event.notes = notes
+        RecurrenceConfig.apply(recurrence, to: event)
+        ItemLocation.apply(location, to: event)
 
         if let calID = calendarID, let calendar = allCalendars.first(where: { $0.calendarIdentifier == calID }) {
             event.calendar = calendar
@@ -1667,6 +1723,14 @@ public final class CalendarDataManager {
         suppressSelfTriggeredReload()
         do {
             try eventStore.save(event, span: .thisEvent, commit: true)
+            if recurrence != nil {
+                rawMonthCache.removeAll()
+                monthCacheOrder.removeAll()
+                Task { [weak self] in
+                    await self?.fetchAllData()
+                }
+                return
+            }
             let created = StoreBackgroundFetcher.convertEvent(event, styles: calendarStyleCache)
             let key = YearMonthKey(date: startDate)
             if var cached = rawMonthCache[key] {
@@ -1680,7 +1744,7 @@ public final class CalendarDataManager {
         }
     }
 
-    public func deleteItem(_ item: UnifiedItem) {
+    public func deleteItem(_ item: UnifiedItem, span: EventSaveSpan = .thisEvent) {
         suppressSelfTriggeredReload()
         do {
             if item.type == .reminder, let reminder = resolveEKReminder(id: item.id) {
@@ -1691,7 +1755,15 @@ public final class CalendarDataManager {
                     rawMonthCache[k] = cached
                 }
             } else if item.type == .event, let event = resolveEKEvent(item: item) {
-                try eventStore.remove(event, span: .thisEvent, commit: true)
+                try eventStore.remove(event, span: span.ekSpan, commit: true)
+                if span == .futureEvents {
+                    rawMonthCache.removeAll()
+                    monthCacheOrder.removeAll()
+                    Task { [weak self] in
+                        await self?.fetchAllData()
+                    }
+                    return
+                }
                 for (k, var cached) in rawMonthCache {
                     cached.events.removeAll(where: { $0.id == item.id })
                     rawMonthCache[k] = cached

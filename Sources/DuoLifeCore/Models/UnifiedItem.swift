@@ -34,6 +34,8 @@ public struct UnifiedItem: Identifiable, Equatable, Sendable {
     public var listColor: Color
     public var isLightColor: Bool
     public var isRecurring: Bool
+    public var recurrence: RecurrenceConfig?
+    public var location: ItemLocation?
     public var notes: String? {
         didSet {
             cleanNotes = Self.computeCleanNotes(from: notes)
@@ -61,6 +63,8 @@ public struct UnifiedItem: Identifiable, Equatable, Sendable {
         listColor: Color = .blue,
         isLightColor: Bool = false,
         isRecurring: Bool = false,
+        recurrence: RecurrenceConfig? = nil,
+        location: ItemLocation? = nil,
         notes: String? = nil
     ) {
         self.id = id
@@ -76,7 +80,9 @@ public struct UnifiedItem: Identifiable, Equatable, Sendable {
         self.listName = listName
         self.listColor = listColor
         self.isLightColor = isLightColor
-        self.isRecurring = isRecurring
+        self.isRecurring = isRecurring || recurrence != nil
+        self.recurrence = recurrence
+        self.location = location
         self.notes = notes
         self.displayTitle = Self.computeDisplayTitle(from: title)
         self.cleanNotes = Self.computeCleanNotes(from: notes)
@@ -124,6 +130,9 @@ public struct UnifiedItem: Identifiable, Equatable, Sendable {
         lhs.listID == rhs.listID &&
         lhs.listName == rhs.listName &&
         lhs.isLightColor == rhs.isLightColor &&
+        lhs.isRecurring == rhs.isRecurring &&
+        lhs.recurrence == rhs.recurrence &&
+        lhs.location == rhs.location &&
         lhs.notes == rhs.notes
     }
 }

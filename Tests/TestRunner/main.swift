@@ -664,4 +664,98 @@ for dayNumber in [4, 5, 5, 2] {
 assert(MonthDaySelection.eventKitEnd(start: oct2, end: oct3, isAllDay: false) == oct3)
 print("✅ 测试 28 通过，EventKit 全天结束日期缩到 4 日、延到 5 日、重复落点及缩为单日均正确")
 
+// 测试 29: 重复规则模型、中文摘要、真实 EKRecurrenceRule 双向映射与系统复杂规则保护
+let dailyRec = RecurrenceConfig.fromPreset(.daily)!
+assert(dailyRec.matchedPreset == .daily && dailyRec.summaryText == "每天", "Test 29 Failed: daily preset mismatch")
+let workdayRec = RecurrenceConfig.fromPreset(.weekdays)!
+assert(workdayRec.matchedPreset == .weekdays && workdayRec.summaryText == "每个工作日", "Test 29 Failed: weekdays preset mismatch")
+let customRec = RecurrenceConfig(
+    frequency: .weekly,
+    interval: 2,
+    weekdays: [.monday, .wednesday, .friday],
+    endCondition: .occurrenceCount(6)
+)
+assert(customRec.matchedPreset == .custom && customRec.summaryText == "每 2 周的周一、三、五，共 6 次", "Test 29 Failed: custom summary got '\(customRec.summaryText)'")
+
+let recEvent = EKEvent(eventStore: testEventStore)
+RecurrenceConfig.apply(customRec, to: recEvent)
+assert(recEvent.recurrenceRules?.count == 1, "Test 29 Failed: EKEvent should receive 1 recurrence rule")
+let roundtrippedRec = RecurrenceConfig(ekRule: recEvent.recurrenceRules!.first!)
+assert(roundtrippedRec == customRec, "Test 29 Failed: EKRecurrenceRule roundtrip mismatch: \(roundtrippedRec)")
+
+let untilRec = RecurrenceConfig(frequency: .monthly, interval: 1, endCondition: .untilDate(oct6))
+let untilRule = untilRec.toEKRecurrenceRule()
+let roundtrippedUntil = RecurrenceConfig(ekRule: untilRule)
+assert(roundtrippedUntil.frequency == .monthly && roundtrippedUntil.interval == 1, "Test 29 Failed: untilDate freq/interval mismatch")
+if case .untilDate(let d) = roundtrippedUntil.endCondition {
+    assert(DateUtils.isSameDay(d, oct6), "Test 29 Failed: untilDate mismatch")
+} else {
+    assertionFailure("Test 29 Failed: expected untilDate endCondition")
+}
+
+// 保护系统高级复杂规则（如每月最后一个工作日）不被简化覆盖
+let complexEKRule = EKRecurrenceRule(
+    recurrenceWith: .monthly,
+    interval: 1,
+    daysOfTheWeek: [EKRecurrenceDayOfWeek(.monday, weekNumber: -1)],
+    daysOfTheMonth: nil,
+    monthsOfTheYear: nil,
+    weeksOfTheYear: nil,
+    daysOfTheYear: nil,
+    setPositions: nil,
+    end: nil
+)
+recEvent.recurrenceRules = [complexEKRule]
+let parsedComplex = RecurrenceConfig(ekRule: recEvent.recurrenceRules!.first!)
+assert(parsedComplex.isComplexExternalRule, "Test 29 Failed: Nth weekday monthly rule must be flagged complex")
+RecurrenceConfig.apply(parsedComplex, to: recEvent)
+assert(recEvent.recurrenceRules?.first?.daysOfTheWeek?.first?.weekNumber == -1, "Test 29 Failed: complex external rule must remain untouched")
+RecurrenceConfig.apply(nil, to: recEvent)
+assert(recEvent.recurrenceRules == nil || recEvent.recurrenceRules!.isEmpty, "Test 29 Failed: clearing recurrence failed")
+print("✅ 测试 29 通过，重复规则预设、自定义星期/结束条件、EKRecurrenceRule 往返与复杂规则保护正确")
+
+// 测试 30: 位置/地理围栏 EventKit 往返（EKEvent + EKReminder 保留时间闹钟）与全局搜索索引
+let geoEvent = EKEvent(eventStore: testEventStore)
+let officeLoc = ItemLocation(title: "陆家嘴金融中心", latitude: 31.2397, longitude: 121.4998, radius: 150, proximity: .enter)
+ItemLocation.apply(officeLoc, to: geoEvent)
+let readEventLoc = ItemLocation.from(event: geoEvent)
+assert(readEventLoc != nil && readEventLoc!.title == "陆家嘴金融中心" && readEventLoc!.proximity == .none, "Test 30 Failed: EKEvent location readback mismatch")
+assert(abs((readEventLoc!.latitude ?? 0) - 31.2397) < 0.0001 && abs((readEventLoc!.longitude ?? 0) - 121.4998) < 0.0001, "Test 30 Failed: EKEvent coordinates mismatch")
+
+let plainEventLoc = ItemLocation(title: "3号会议室")
+ItemLocation.apply(plainEventLoc, to: geoEvent)
+let readPlainEventLoc = ItemLocation.from(event: geoEvent)
+assert(readPlainEventLoc?.title == "3号会议室" && readPlainEventLoc?.hasCoordinates == false, "Test 30 Failed: plain EKEvent location mismatch")
+ItemLocation.apply(nil, to: geoEvent)
+assert(ItemLocation.from(event: geoEvent) == nil, "Test 30 Failed: clearing EKEvent location failed")
+
+// 提醒事项：保留既有按时间提醒闹钟，同时读写地理围栏闹钟
+let geoReminder = EKReminder(eventStore: testEventStore)
+let timedAlarmDate = oct5Date.addingTimeInterval(9 * 3600)
+geoReminder.addAlarm(EKAlarm(absoluteDate: timedAlarmDate))
+let storeLoc = ItemLocation(title: "山姆会员店", latitude: 31.2012, longitude: 121.6015, radius: 200, proximity: .enter)
+ItemLocation.apply(storeLoc, to: geoReminder)
+assert(geoReminder.alarms?.count == 2, "Test 30 Failed: EKReminder should preserve timed alarm alongside geofence alarm, got \(geoReminder.alarms?.count ?? 0)")
+let readRemLoc = ItemLocation.from(reminder: geoReminder)
+assert(readRemLoc != nil && readRemLoc!.title == "山姆会员店" && readRemLoc!.proximity == .enter && readRemLoc!.radius == 200, "Test 30 Failed: EKReminder geofence readback mismatch")
+assert(readRemLoc!.displayText == "到达 山姆会员店", "Test 30 Failed: geofence displayText mismatch")
+
+// 切换为离开时 + 500米，再清除位置，原有时间闹钟必须始终完好
+let leaveLoc = ItemLocation(title: "公司", latitude: 31.2304, longitude: 121.4737, radius: 500, proximity: .leave)
+ItemLocation.apply(leaveLoc, to: geoReminder)
+assert(geoReminder.alarms?.count == 2, "Test 30 Failed: updating geofence must not duplicate alarms")
+assert(ItemLocation.from(reminder: geoReminder)?.displayText == "离开 公司", "Test 30 Failed: leave geofence displayText mismatch")
+ItemLocation.apply(nil, to: geoReminder)
+assert(ItemLocation.from(reminder: geoReminder) == nil, "Test 30 Failed: clearing reminder location failed")
+assert(geoReminder.alarms?.count == 1 && geoReminder.alarms?.first?.absoluteDate == timedAlarmDate, "Test 30 Failed: timed alarm must remain after clearing geofence")
+
+// UnifiedItem Equatable 与 GlobalSearchIndex 地点检索
+let locItemA = UnifiedItem(id: "loc-1", title: "买牛奶", type: .reminder, recurrence: dailyRec, location: storeLoc)
+let locItemB = UnifiedItem(id: "loc-1", title: "买牛奶", type: .reminder, recurrence: dailyRec, location: leaveLoc)
+assert(locItemA != locItemB, "Test 30 Failed: UnifiedItem equality must detect location changes")
+assert(locItemA.isRecurring, "Test 30 Failed: UnifiedItem with recurrence should set isRecurring = true")
+let locSearchIndex = GlobalSearchIndex(items: [locItemA])
+assert(locSearchIndex.search(query: "山姆会员店").map(\.id) == ["loc-1"], "Test 30 Failed: GlobalSearchIndex should match location title")
+print("✅ 测试 30 通过，日历与提醒事项位置/地理围栏 EventKit 往返、时间闹钟保留及地点搜索正确")
+
 print("==> ALL DUOLIFE CORE UNIT TESTS PASSED SUCCESSFULLY! 🎉")
